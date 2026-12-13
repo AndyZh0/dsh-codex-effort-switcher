@@ -1,9 +1,14 @@
 import { test, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
-import React, { act } from 'react'
+import React, { act, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import { apply } from '../.test/client.js'
+
+/** Stand-in for the renderer's document portal; the unit DOM needs no portal. */
+function PortalStub({ children }) {
+  return React.createElement(React.Fragment, null, children)
+}
 
 const EFFORTS = [
   { id: 'low', name: 'Low' },
@@ -50,6 +55,15 @@ async function harness(options = {}) {
   let registration
   let dictionaries
   let provided
+  let locked = options.locked ?? false
+  const teamCalls = []
+  let teamDeferred = null
+  const teamResult = options.teamResult ?? { ok: true, value: undefined }
+  let projections = {
+    agentTeam: 'agentTeam' in options ? options.agentTeam : { enabled: false },
+    modelSelection: 'modelSelection' in options ? options.modelSelection : { lastUsed: null },
+  }
+  const projectionListeners = new Set()
 
   const directory = {
     store: {
@@ -78,14 +92,25 @@ async function harness(options = {}) {
   }
   /** Publish a snapshot from test code, inside the act scope it belongs to. */
   const applyState = async (patch) => { await act(async () => { setState(patch) }) }
+  const teamRemote = {
+    setEnabled: (sessionId, enabled) => {
+      teamCalls.push({ sessionId, enabled })
+      if (options.deferTeam === true) return new Promise((resolve) => { teamDeferred = resolve })
+      return Promise.resolve(teamResult)
+    },
+  }
   const ctx = {
     effect: (callback) => { disposeFns.push(callback()) },
     on: () => () => {},
     reflect: { provide: (name, value) => { provided = { name, value }; return () => {} } },
-    get: (name) => name === 'modelDirectories' ? { directoryFor: () => directory } : undefined,
+    get: (name) => {
+      if (name === 'modelDirectories') return { directoryFor: () => directory }
+      if (name === 'remote') return { agentTeams: teamRemote }
+      return undefined
+    },
     inject: (_deps, callback) => { callback(ctx) },
     locale: { register: (_ns, dicts) => { dictionaries = dicts; return () => {} } },
-    sessions: { subagentAddress: () => options.addressed === true ? { parent: 'p' } : undefined },
+    sessions: { subagentAddress: () => options.addressed ?? undefined },
     slots: {
       inject: (_name, callback) => { disposeFns.push(callback()) },
       register: (options_, component) => {
@@ -106,10 +131,29 @@ async function harness(options = {}) {
   const face = registration.options.inject('session-1')
   const root = createRoot(document.getElementById('root'))
   const flush = async () => { await act(async () => {}) }
+  const useProjection = (key) => useSyncExternalStore(
+    (listener) => { projectionListeners.add(listener); return () => projectionListeners.delete(listener) },
+    () => projections[key],
+  )
+  const useSession = (selector) => selector({ subagent: options.subagent ?? null })
+  const useSessions = (selector) => selector({ byId: options.byId ?? {} })
+  const useDocumentPortal = () => PortalStub
   const render = async () => {
     await act(async () => {
-      root.render(React.createElement(registration.component, { locked: options.locked ?? false, t, ...face }))
+      root.render(React.createElement(registration.component, {
+        locked, t, ...face, useProjection, useSession, useSessions, useDocumentPortal,
+      }))
     })
+  }
+  const setLocked = async (value) => { locked = value; await render() }
+  const applyProjection = async (key, value) => {
+    await act(async () => {
+      projections = { ...projections, [key]: value }
+      for (const listener of [...projectionListeners]) listener()
+    })
+  }
+  const resolveTeam = async (result = { ok: true, value: undefined }) => {
+    await act(async () => { teamDeferred?.(result) })
   }
   await render()
   cleanup = async () => {
@@ -171,6 +215,10 @@ async function harness(options = {}) {
     setState,
     loads,
     selections,
+    teamCalls,
+    applyProjection,
+    resolveTeam,
+    setLocked,
     setSelectResult: (value) => { selectResult = value },
     get dictionaries() { return dictionaries },
     get registration() { return registration },
@@ -522,7 +570,7 @@ test('a locked composer disables the trigger, and an addressed session renders n
   const locked = await harness({ locked: true })
   assert.equal(locked.query('.cx-trigger').disabled, true)
 
-  const addressed = await harness({ addressed: true })
+  const addressed = await harness({ addressed: { mode: 'one-shot' } })
   assert.equal(addressed.query('.cx-trigger') === null, true)
 })
 
@@ -560,7 +608,7 @@ test('a contributed tier renders as the top cell and applies through the shared 
   assert.equal(h.query('.cx-cell[aria-checked="true"]').getAttribute('aria-label'), 'Ultra')
   assert.equal(h.query('.cx-trigger').getAttribute('aria-label'), 'Select model, current 6 Astra, reasoning effort Ultra')
   assert.equal(h.query('.cx-trigger').textContent, '6 AstraUltra')
-  release()
+  await act(async () => { release() })
   await h.flush()
   assert.deepEqual(h.selections, [{ provider: 'acme', model: 'astra', reasoningEffort: 'xhigh' }])
   assert.equal(h.query('.cx-slider').hasAttribute('data-ultra'), true)
@@ -569,4 +617,114 @@ test('a contributed tier renders as the top cell and applies through the shared 
   dispose()
   await h.flush()
   assert.equal(h.all('.cx-cell').length, 4)
+})
+
+test('the team switch is hidden when the agent-team capability is absent', async () => {
+  const h = await harness({ agentTeam: undefined })
+  await h.openCard()
+  assert.equal(h.query('.cx-team'), null)
+})
+
+test('the team switch reflects the saved mode and turns it on', async () => {
+  const h = await harness()
+  await h.openCard()
+  const toggle = h.query('.cx-team')
+  assert.equal(toggle.getAttribute('role'), 'menuitemcheckbox')
+  assert.equal(toggle.getAttribute('aria-checked'), 'false')
+  assert.equal(toggle.hasAttribute('data-on'), false)
+  assert.ok(h.query('.cx-team [data-icon]') !== null)
+  // The tooltip names the state the switch is in, not the action it performs.
+  assert.equal(toggle.closest('[data-tooltip]').getAttribute('data-tooltip'), 'Agent teamwork: off (click to enable)')
+  await h.click(toggle)
+  assert.deepEqual(h.teamCalls, [{ sessionId: 'session-1', enabled: true }])
+  await h.applyProjection('agentTeam', { enabled: true })
+  assert.equal(h.query('.cx-team').getAttribute('aria-checked'), 'true')
+  assert.ok(h.query('.cx-team svg[data-filled]') !== null)
+  assert.equal(h.query('.cx-team').getAttribute('aria-label'), 'Agent teamwork')
+})
+
+test('turning team off before any model request applies immediately', async () => {
+  const h = await harness({ agentTeam: { enabled: true } })
+  await h.openCard()
+  await h.click(h.query('.cx-team'))
+  assert.deepEqual(h.teamCalls, [{ sessionId: 'session-1', enabled: false }])
+  assert.equal(h.query('[role=dialog]'), null)
+})
+
+test('turning team off after a model request opens the DSH dialog first', async () => {
+  const h = await harness({
+    agentTeam: { enabled: true },
+    modelSelection: { lastUsed: { provider: 'acme', model: 'astra' } },
+  })
+  await h.openCard()
+  await h.click(h.query('.cx-team'))
+  assert.deepEqual(h.teamCalls, [])
+  assert.ok(h.query('[role=dialog]') !== null, 'the disable confirmation dialog is missing')
+  await h.click(h.query('[role=dialog] [data-variant=primary]'))
+  assert.deepEqual(h.teamCalls, [{ sessionId: 'session-1', enabled: false }])
+  assert.equal(h.query('[role=dialog]'), null)
+})
+
+test('the disable confirmation can be cancelled and leaves the mode unchanged', async () => {
+  const h = await harness({
+    agentTeam: { enabled: true },
+    modelSelection: { lastUsed: { provider: 'acme', model: 'astra' } },
+  })
+  await h.openCard()
+  await h.click(h.query('.cx-team'))
+  await h.click(h.query('[role=dialog] [data-variant=outline]'))
+  assert.equal(h.query('[role=dialog]'), null)
+  assert.deepEqual(h.teamCalls, [])
+  assert.equal(h.query('.cx-card') !== null, true)
+
+  await h.click(h.query('.cx-team'))
+  await h.click(h.query('[role=dialog] button[aria-label]'))
+  assert.equal(h.query('[role=dialog]'), null)
+  assert.deepEqual(h.teamCalls, [])
+  assert.equal(h.query('.cx-card') !== null, true)
+})
+
+test('the team switch waits while its update is in flight', async () => {
+  const h = await harness({ deferTeam: true })
+  await h.openCard()
+  await h.click(h.query('.cx-team'))
+  assert.equal(h.query('.cx-team').disabled, true)
+  assert.equal(h.query('.cx-team').getAttribute('aria-busy'), 'true')
+  assert.equal(h.query('.cx-team [data-state-dot=ongoing]') !== null, true)
+  await h.resolveTeam({ ok: true, value: undefined })
+  assert.equal(h.query('.cx-team').disabled, false)
+  assert.equal(h.query('.cx-team').getAttribute('aria-busy'), 'false')
+})
+
+test('a rejected team update reports through the toast', async () => {
+  const h = await harness({ teamResult: { ok: false, error: { code: 'TEAM_SAVE_FAILED', message: 'persist failed' } } })
+  await h.openCard()
+  await h.click(h.query('.cx-team'))
+  assert.match(document.querySelector('[role=alert]').textContent, /persist failed/)
+  assert.equal(h.query('.cx-team').getAttribute('aria-checked'), 'false')
+})
+
+test('a child session hosts no team switch', async () => {
+  const addressed = await harness({ addressed: { mode: 'continuable' }, subagent: { parent: 'p' } })
+  await addressed.openCard()
+  assert.equal(addressed.query('.cx-team'), null)
+  assert.equal(addressed.query('.cx-trigger') !== null, true)
+
+  const listed = await harness({ byId: { 'session-1': { origin: 'subagent' } } })
+  await listed.openCard()
+  assert.equal(listed.query('.cx-team'), null)
+})
+
+test('a locked composer disables the team switch', async () => {
+  const h = await harness()
+  await h.openCard()
+  await h.setLocked(true)
+  assert.equal(h.query('.cx-team').disabled, true)
+})
+
+test('continuable subagents keep the model seat and one-shot children do not', async () => {
+  const continuable = await harness({ addressed: { mode: 'continuable' } })
+  assert.equal(continuable.query('.cx-trigger') !== null, true)
+  const oneShot = await harness({ addressed: { mode: 'one-shot' } })
+  assert.equal(oneShot.query('.cx-trigger'), null)
 })

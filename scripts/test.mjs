@@ -9,7 +9,7 @@ await build({
   external: ['react', 'react/jsx-runtime', 'react-dom'],
   // These suites assert this plugin's own DOM; the shared primitives belong to
   // the shell, so the unit lane stands in for them instead of testing them here.
-  alias: { '@deepseek-ai/dsh-client-ui-primitives': resolve('tests/stub-primitives.tsx') },
+  alias: { '@deepseek-ai/dsh-client-ui-primitives/client': resolve('tests/stub-primitives.tsx') },
 })
 const result = spawnSync(process.execPath, ['--test', 'tests/seat.test.mjs', 'tests/css.test.mjs'], { stdio: 'inherit' })
 process.exitCode = result.status ?? 1

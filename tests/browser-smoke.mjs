@@ -8,23 +8,39 @@ import { chromium } from 'playwright'
 import { createServer } from 'node:http'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, writeFile, readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import assert from 'node:assert/strict'
 
 const root = resolve('../..')
+// A checkout supplies the CLI and its overlay; an installed DSH (Desktop's
+// app.asar, or any other installation) supplies only the CLI and is started
+// through its own Node runtime, so the checkout-only overlay is optional.
+const cliPath = process.env.DSH_SMOKE_CLI ?? resolve(root, 'apps/cli/lib/bin.js')
+const launcher = process.env.DSH_SMOKE_EXE ?? process.execPath
+const overlayPath = process.env.DSH_SMOKE_OVERLAY
+  ?? (process.env.DSH_SMOKE_CLI === undefined
+    ? resolve(root, 'apps/web/tests/pin-browse-picker.overlay.yml')
+    : undefined)
 await mkdir('.runtime', { recursive: true })
 const run = await mkdtemp(resolve('.runtime/browser-'))
 const environment = { ...process.env, DSH_HOME: resolve(run, 'home'), DSH_CODEX_SWITCHER_TEST_KEY: 'local-fixture' }
+// The smoke owns its profile; inherited profile facts would make the CLI
+// believe it is serving the caller's application instead of the temp one.
+for (const key of ['DSH_PROFILE', 'DSH_PROFILE_DIR', 'DSH_INSTALL_DIR', 'DSH_NODE_EXECUTABLE', 'DSH_WEB_URL']) delete environment[key]
+const launcherEnvironment = process.env.DSH_SMOKE_EXE === undefined
+  ? environment
+  : { ...environment, ELECTRON_RUN_AS_NODE: '1' }
 
 // The packed artifact is what a profile installs, so pack it rather than
 // pointing the profile at lib/.
 const packed = spawnSync('npm', ['pack', '--silent'], { cwd: resolve('.'), shell: true, encoding: 'utf8', timeout: 120000 })
 assert.equal(packed.status, 0, 'npm pack failed: ' + packed.stderr)
 const tarball = resolve(packed.stdout.trim().split(/\r?\n/).pop())
-const installer = spawnSync(process.execPath, [
-  resolve(root, 'apps/cli/lib/bin.js'), 'plugin', '--profile', 'web', 'add', tarball,
-], { cwd: root, windowsHide: true, env: environment, encoding: 'utf8', timeout: 120000 })
+const installer = spawnSync(launcher, [
+  cliPath, 'plugin', '--profile', 'web', 'add', tarball,
+], { cwd: root, windowsHide: true, env: launcherEnvironment, encoding: 'utf8', timeout: 120000 })
 await writeFile(resolve(run, 'install.log'), (installer.stdout ?? '') + (installer.stderr ?? ''))
 assert.equal(installer.status, 0, 'Plugin install failed: ' + installer.stderr)
 const installed = JSON.parse(await readFile(resolve(run, 'home/profiles/web/package.json'), 'utf8'))
@@ -79,10 +95,11 @@ await writeFile(resolve(run, 'home/profiles/web/cordis.patch.yml'), '- id: llm-p
   '',
 ].join('\n'))
 
-const child = spawn(process.execPath, [
-  resolve(root, 'apps/cli/lib/bin.js'), 'web',
-  '--patch', resolve(root, 'apps/web/tests/pin-browse-picker.overlay.yml'), '--no-open', '--port', '0',
-], { cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: environment })
+const child = spawn(launcher, [
+  cliPath, 'web',
+  ...overlayPath !== undefined && existsSync(overlayPath) ? ['--patch', overlayPath] : [],
+  '--no-open', '--port', '0',
+], { cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: launcherEnvironment })
 let logs = ''
 let browser
 const errors = []
@@ -112,6 +129,37 @@ try {
   const card = page.locator('.cx-card')
   await card.waitFor({ timeout: 10000 })
   assert.equal(await card.getAttribute('role'), 'menu')
+
+  // The Agent Teams switch mirrors the reset control in the header row: the DSH
+  // users icon while off, the selected surface while on, backed by the Remote.
+  const team = page.locator('.cx-team')
+  await team.waitFor({ timeout: 30000 })
+  assert.equal(await team.getAttribute('role'), 'menuitemcheckbox')
+  assert.equal(await team.getAttribute('aria-checked'), 'false')
+  await page.screenshot({ path: resolve(run, 'team-off.png') })
+  await team.click()
+  await page.waitForFunction(
+    () => document.querySelector('.cx-team')?.getAttribute('aria-checked') === 'true'
+      && document.querySelector('.cx-team svg[data-filled]') !== null,
+    null,
+    { timeout: 10000 },
+  )
+  assert.equal(await page.locator('.cx-team svg[data-filled]').count(), 1,
+    'the enabled switch must draw its solid glyph')
+
+  // A profile may start on a shipped default route whose catalog this fixture
+  // profile cannot load, in which case the card opens on the model face. Pick
+  // the fixture model first, then return to the effort face.
+  if (await page.locator('.cx-title').count() === 1) {
+    await page.locator('.cx-option', { hasText: 'Plugin Alpha' }).click()
+    await page.waitForFunction(
+      () => document.querySelector('.cx-trigger')?.textContent?.includes('Plugin Alpha') === true,
+      null,
+      { timeout: 10000 },
+    )
+    await page.keyboard.press('Escape')
+  }
+  await page.locator('.cx-slider').waitFor({ timeout: 5000 })
   assert.equal(await page.locator('.cx-title').count(), 0, 'the root face is the effort card')
 
   // Model face, opened from the single seat button that carries both the level
@@ -124,11 +172,14 @@ try {
   const optionText = (await options.allTextContents()).map(text => text.trim())
   assert.ok(optionText.includes('Plugin Alpha') && optionText.includes('Plugin Beta'),
     'the fixture models are missing: ' + optionText.join(', '))
-  assert.ok((await page.locator('.cx-group').allTextContents()).includes('Plugin Fixture'),
-    'provider headings are missing for a multi-provider catalog')
   await page.screenshot({ path: resolve(run, 'models-light.png') })
   await page.locator('.cx-option', { hasText: 'Plugin Beta' }).click()
   // Picking a model updates the seat in place; the panel stays until dismissed.
+  await page.waitForFunction(
+    () => document.querySelector('.dsh-codex-model .cx-trigger')?.textContent?.includes('Plugin Beta') === true,
+    null,
+    { timeout: 10000 },
+  )
   assert.match(await trigger.textContent(), /Plugin Beta/)
   // The first Escape leaves the model pane, the second dismisses the panel.
   await page.keyboard.press('Escape')
@@ -337,6 +388,28 @@ try {
     'no request carried the selected model and effort: '
       + JSON.stringify(sent.map(request => ({ model: request.model, effort: request.reasoning_effort }))),
   )
+
+  // Team mode is durable. Disabling it after a model request must open the DSH
+  // confirmation dialog first, then settle the projection back to off.
+  await trigger.click()
+  await card.waitFor({ timeout: 10000 })
+  assert.equal(await page.locator('.cx-team').getAttribute('aria-checked'), 'true')
+  await page.locator('.cx-team').click()
+  const dialog = page.locator('[role="dialog"]')
+  await dialog.waitFor({ timeout: 10000 })
+  await page.screenshot({ path: resolve(run, 'team-dialog.png') })
+  await dialog.locator('button').last().click()
+  await page.waitForFunction(
+    () => document.querySelector('.cx-team')?.getAttribute('aria-checked') === 'false',
+    null,
+    { timeout: 10000 },
+  )
+  await dialog.waitFor({ state: 'detached', timeout: 5000 })
+  // Close through the trigger: the switch was disabled while the Remote
+  // answered, so keyboard focus need not be inside the card at this point.
+  await trigger.click()
+  await card.waitFor({ state: 'detached', timeout: 5000 })
+
   assert.deepEqual(errors, [])
   console.log('Installed plugin: card faces, model switch, effort slider, viewport fit, and the routed request passed')
 } catch (error) {

@@ -24,6 +24,15 @@ export const zh = {
   'action.reload': '重新加载',
   'warning.groupLoad': '{name} 加载失败：{message}',
   'provider.account': 'DeepSeek 账号',
+  'team.label': '智能体团队协作',
+  'team.on': '智能体团队协作：已开启（点击关闭）',
+  'team.off': '智能体团队协作：已关闭（点击开启）',
+  'team.confirmTitle': '确认关闭智能体团队协作？',
+  'team.confirmBody': '对话过程中关闭会停止共享任务工具与团队协调指令，可能影响缓存复用并增加后续 token 开销。',
+  'team.confirmKeep': '保持开启',
+  'team.confirmClose': '关闭对话框',
+  'team.confirmDisable': '确认关闭',
+  'team.failed': '无法保存智能体团队协作设置：{message}',
 } satisfies Record<string, string>
 
 /** The dictionary key union every locale must cover. */
@@ -47,4 +56,13 @@ export const en: Record<CopyKey, string> = {
   'action.reload': 'Reload',
   'warning.groupLoad': '{name} failed to load: {message}',
   'provider.account': 'DeepSeek Account',
+  'team.label': 'Agent teamwork',
+  'team.on': 'Agent teamwork: on (click to disable)',
+  'team.off': 'Agent teamwork: off (click to enable)',
+  'team.confirmTitle': 'Disable agent teamwork?',
+  'team.confirmBody': 'Disabling it during a conversation stops shared task tools and team coordination, may affect cache reuse, and increases later token usage.',
+  'team.confirmKeep': 'Keep it on',
+  'team.confirmClose': 'Close dialog',
+  'team.confirmDisable': 'Disable',
+  'team.failed': 'Could not save the agent teamwork setting: {message}',
 }

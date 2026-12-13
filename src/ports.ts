@@ -5,7 +5,7 @@
  * mirrors the contract it reads across the plugin boundary, so the browser
  * bundle stays a plain module-table citizen.
  */
-import type { ComponentType } from 'react'
+import type { ComponentType, ReactNode } from 'react'
 import type { CopyKey } from './locales.ts'
 
 /** Answer envelope shared by the client remote services. */
@@ -146,9 +146,17 @@ export interface ModelDirectories {
   directoryFor(sessionId: string): Directory
 }
 
+/** How a child Session was created, as far as navigation can tell. */
+export type SubagentMode = 'one-shot' | 'continuable' | 'unknown'
+
+/** Durable parent/child browsing address of one subagent Session. */
+export interface SubagentAddress {
+  readonly mode: SubagentMode
+}
+
 /** Client session face this plugin reads. */
 export interface Sessions {
-  subagentAddress(sessionId: string): unknown
+  subagentAddress(sessionId: string): SubagentAddress | undefined
 }
 
 /** Locale runtime face. */
@@ -158,6 +166,55 @@ export interface Locale {
 
 /** Translate function bound to this plugin's namespace. */
 export type Translate = (key: CopyKey, params?: Record<string, string>) => string
+
+/** Agent Teams mode projected from a root Session's log. */
+export interface TeamProjection {
+  readonly enabled: boolean
+}
+
+/** Durable model selection projected from the Session log. */
+export interface ModelSelectionProjection {
+  readonly lastUsed: ModelSelection | null
+}
+
+/** Minimal Session snapshot the team switch gates on. */
+export interface SessionSnapshot {
+  readonly subagent: unknown | null
+}
+
+/** Minimal Session-list row the team switch gates on. */
+export interface SessionListRow {
+  readonly origin?: string
+}
+
+/** Session list state delivered to selector hooks. */
+export interface SessionListState {
+  readonly byId: Record<string, SessionListRow | undefined>
+}
+
+/** Key-addressed Host projection reader delivered by the standard kit. */
+export interface UseProjection {
+  (key: 'agentTeam'): TeamProjection | undefined
+  (key: 'modelSelection'): ModelSelectionProjection | undefined
+}
+
+/** Framework-provided hooks every session-scope seat receives. */
+export interface SeatStandard {
+  readonly useProjection: UseProjection
+  readonly useSession: <T>(selector: (snapshot: SessionSnapshot) => T) => T
+  readonly useSessions: <T>(selector: (state: SessionListState) => T) => T
+  readonly useDocumentPortal: () => ComponentType<{ children?: ReactNode }>
+}
+
+/** One Remote namespace the team switch writes through. */
+export interface AgentTeamsRemote {
+  setEnabled(sessionId: string, enabled: boolean): Promise<RemoteResult<void>>
+}
+
+/** Client Remote namespaces this plugin uses. */
+export interface Remotes {
+  readonly agentTeams: AgentTeamsRemote
+}
 
 /** Business face the seat component receives from its registration's inject factory. */
 export interface SeatFace {
@@ -177,6 +234,12 @@ export interface SeatFace {
    * @returns the Host outcome, or undefined when this Session cannot select.
    */
   select(selection: ModelSelection): Promise<RemoteResult<void> | undefined>
+  /**
+   * Turn Agent Teams mode on or off for this root Session.
+   * @param enabled - the desired mode.
+   * @returns the Host outcome, or undefined when Team mode is unavailable.
+   */
+  setTeamEnabled(enabled: boolean): Promise<RemoteResult<void> | undefined>
 }
 
 /** Owner props the composer passes to the model seat. */
@@ -199,7 +262,7 @@ export interface Slots {
   inject(name: string, callback: () => () => void): void
   register(
     options: RegisterOptions,
-    component: ComponentType<SeatOwner & SeatFace & { t: Translate }>,
+    component: ComponentType<SeatOwner & SeatFace & SeatStandard & { t: Translate }>,
   ): () => void
 }
 

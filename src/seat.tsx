@@ -9,22 +9,24 @@
  * provider-grouped catalog), and the effort list the label's chevron opens.
  * Data and submission ride the shared per-session ModelDirectory the /model
  * command also uses, so whatever one entry selects is what the other shows.
+ * The card's header row carries the Agent Teams switch at the reset's mirror:
+ * the DSH users icon on a 28px target, with the selected-button surface while
+ * Team mode is on, backed by the root Session's durable `agentTeam` projection.
  */
 import {
   Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type CSSProperties, type FocusEvent, type KeyboardEvent, type PointerEvent,
 } from 'react'
-import { createPortal } from 'react-dom'
 import {
-  IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular,
-  IconDataOutlineRegular, IconRefreshOutlineRegular, IconWarningOutlineRegular,
-  StateDot, Toast, Tooltip,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+  Button, IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular,
+  IconDataOutlineRegular, IconRefreshOutlineRegular, IconUsersOutlineRegular,
+  IconWarningOutlineRegular, Modal, StateDot, Toast, Tooltip,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
   CatalogModel, DirectoryState, DirectoryStore, ModelSelection, ProviderGroup, SeatFace, SeatOwner,
-  SeatTier, SeatTierRegistry, Translate,
+  SeatStandard, SeatTier, SeatTierRegistry, Translate,
 } from './ports.ts'
-
+import { TeamGlyph } from './team-glyph.tsx'
 /** Which face the card shows: the effort seat or the model list it opens. */
 type Face = 'effort' | 'model'
 
@@ -164,8 +166,9 @@ function trackPercent(element: HTMLElement, clientX: number): number {
  * @returns the trigger and, while open, the portaled card.
  */
 export function CodexModelSelect({
-  locked, available, sessionId, tiers, directory, load, select, t,
-}: SeatOwner & SeatFace & { t: Translate }) {
+  locked, available, sessionId, tiers, directory, load, select, setTeamEnabled, t,
+  useProjection, useSession, useSessions, useDocumentPortal,
+}: SeatOwner & SeatFace & SeatStandard & { t: Translate }) {
   const state = useSyncExternalStore(
     listener => directory.subscribe(listener),
     () => directory.getSnapshot(),
@@ -192,6 +195,18 @@ export function CodexModelSelect({
   const registeredTiers = useSeatTiers(tiers)
   const durableTierId = useActiveTierId(registeredTiers, sessionId)
   const [localTier, setLocalTier] = useState<LocalTier | null>(null)
+  // Agent Teams state is read from the Host projection, never cached here: the
+  // root Session's log owns the selection. The switch appears only while that
+  // projection exists and the Session is a root.
+  const teamMode = useProjection('agentTeam')
+  const modelSelection = useProjection('modelSelection')
+  const addressedChild = useSession(snapshot => snapshot.subagent !== null)
+  const listedChild = useSessions(list => list.byId[sessionId]?.origin === 'subagent')
+  const Portal = useDocumentPortal()
+  const [teamPending, setTeamPending] = useState(false)
+  const [confirmDisable, setConfirmDisable] = useState(false)
+  const teamRef = useRef<HTMLButtonElement | null>(null)
+  const restoreTeamFocus = useRef(false)
 
   const groups = useMemo(() => orderProviders(state.groups), [state.groups])
   const choices = useMemo<readonly ModelChoice[]>(() => groups.flatMap(group => group.models.map(model => ({
@@ -292,6 +307,9 @@ export function CodexModelSelect({
   useEffect(() => {
     if (!open) return
     const closeOutside = (event: MouseEvent): void => {
+      // The DSH dialog portals outside the card; its own commands own that
+      // layer, so an open confirmation suspends the card's dismissal.
+      if (confirmDisable) return
       // The portaled card lives outside the trigger subtree; check both.
       if (rootRef.current?.contains(event.target as Node) === true) return
       if (cardRef.current?.contains(event.target as Node) === true) return
@@ -299,7 +317,7 @@ export function CodexModelSelect({
     }
     document.addEventListener('mousedown', closeOutside)
     return () => { document.removeEventListener('mousedown', closeOutside) }
-  }, [open])
+  }, [open, confirmDisable])
 
   // A contributed tier may leave the current model's catalog; the optimistic
   // display must not outlive the model that offered it. While the tier's
@@ -316,6 +334,20 @@ export function CodexModelSelect({
       setLocalTier(null)
     }
   }, [localTier, registeredTiers, currentModel, state.current, state.pending])
+
+  // A disabled switch cannot keep focus while the Remote answers; once the
+  // update settles, hand the keyboard back to it when the user confirmed here.
+  useLayoutEffect(() => {
+    if (teamPending || !restoreTeamFocus.current) return
+    restoreTeamFocus.current = false
+    teamRef.current?.focus()
+  }, [teamPending])
+
+  // Another client (or the same Session elsewhere) may settle the mode first;
+  // the strip must not outlive the state it was asking about.
+  useEffect(() => {
+    if (confirmDisable && (teamMode === undefined || !teamMode.enabled)) setConfirmDisable(false)
+  }, [confirmDisable, teamMode])
 
   // A face switch unmounts the clicked row; land the keyboard on the new face.
   useLayoutEffect(() => {
@@ -355,7 +387,7 @@ export function CodexModelSelect({
       window.removeEventListener('scroll', place, true)
       window.removeEventListener('resize', place)
     }
-  }, [open, face, state])
+  }, [open, face, state, confirmDisable])
   /* jscpd:ignore-end */
 
   const focusableRows = (): HTMLButtonElement[] =>
@@ -374,6 +406,7 @@ export function CodexModelSelect({
   const close = (restoreFocus = false): void => {
     setOpen(false)
     setFace('effort')
+    setConfirmDisable(false)
     if (restoreFocus) queueMicrotask(() => { triggerRef.current?.focus() })
   }
 
@@ -462,6 +495,46 @@ export function CodexModelSelect({
     })
   }
 
+  const settleTeam = (result: Awaited<ReturnType<SeatFace['setTeamEnabled']>>): void => {
+    if (result === undefined || result.ok) return
+    toastSeq.current += 1
+    setToast({
+      seq: toastSeq.current,
+      text: t('team.failed', { message: `${result.error.code}: ${result.error.message}` }),
+    })
+  }
+
+  const applyTeam = (enabled: boolean): void => {
+    setConfirmDisable(false)
+    // A keyboard-activated switch is the focused control; disabling it while
+    // the write is in flight would otherwise drop focus to the body.
+    if (document.activeElement === teamRef.current) restoreTeamFocus.current = true
+    setTeamPending(true)
+    void setTeamEnabled(enabled).then(settleTeam).catch((error: unknown) => {
+      toastSeq.current += 1
+      setToast({ seq: toastSeq.current, text: t('team.failed', { message: String(error) }) })
+    }).finally(() => { setTeamPending(false) })
+  }
+
+  const cancelTeamDisable = (): void => { setConfirmDisable(false) }
+
+  const confirmTeamDisable = (): void => {
+    restoreTeamFocus.current = true
+    applyTeam(false)
+  }
+
+  const requestTeam = (): void => {
+    if (teamMode === undefined || teamPending) return
+    const enabled = !teamMode.enabled
+    // Disabling after a model request hurts cache reuse and raises later token
+    // cost, so the shipped seat asks first; use the shared DSH modal for it.
+    if (!enabled && modelSelection?.lastUsed != null) {
+      setConfirmDisable(true)
+      return
+    }
+    applyTeam(enabled)
+  }
+
   const onSliderPointerDown = (event: PointerEvent<HTMLDivElement>): void => {
     // A fresh gesture owns its own trailing click, so an earlier swallow is stale.
     swallowClickRef.current = false
@@ -521,6 +594,7 @@ export function CodexModelSelect({
     if (event.key === 'Tab') {
       const active = document.activeElement
       const onRow = active instanceof HTMLButtonElement && cardRef.current?.contains(active) === true
+        && (active.getAttribute('role') === 'menuitem' || active.getAttribute('role') === 'menuitemradio')
       if (event.shiftKey && (onRow || active === triggerRef.current)) {
         event.preventDefault()
         if (face !== 'effort' && state.current !== null && reasoning !== undefined) back(face)
@@ -540,6 +614,9 @@ export function CodexModelSelect({
   }
 
   const onBlur = (event: FocusEvent<HTMLDivElement>): void => {
+    // The shared dialog takes focus out of the card while it is open; that is
+    // not a command to close the card behind it.
+    if (confirmDisable) return
     const next = event.relatedTarget
     // Focus moving to a real element outside the card closes it. A null target is
     // a programmatic blur (a row disabling itself while a selection is in
@@ -559,7 +636,8 @@ export function CodexModelSelect({
   )
 
   return (
-    <div
+    <>
+      <div
       ref={rootRef}
       className="dsh-codex-model cx-root"
       onKeyDown={onKeyDown}
@@ -593,19 +671,41 @@ export function CodexModelSelect({
           : <IconChevronDownOutlineRegular className="cx-chevron" data-open={open ? '' : undefined} />}
       </button>
 
-      {/* Portaled to body so the sidebar and column overflow clips cannot crop
-          the card; synthetic events still bubble through this React subtree,
-          keeping onKeyDown/onBlur live. */}
-      {open && createPortal(
+      {/* Portaled to the application document's body so the sidebar and column
+          overflow clips cannot crop the card; synthetic events still bubble
+          through this React subtree, keeping onKeyDown/onBlur live. */}
+      {open && <Portal>
         <div
           ref={cardRef}
           id={`${id}-card`}
           className="dsh-codex-model cx-card"
           style={cardPos ?? MEASURE_STYLE}
           role="menu"
+          data-team={teamMode !== undefined && !addressedChild && !listedChild ? '' : undefined}
           aria-label={t('menu.aria')}
           aria-busy={state.status === 'loading' || busy}
         >
+          {teamMode !== undefined && !addressedChild && !listedChild && (
+            <Tooltip label={teamMode.enabled ? t('team.on') : t('team.off')} side="top">
+              <button
+                ref={teamRef}
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={teamMode.enabled}
+                aria-label={t('team.label')}
+                aria-busy={teamPending}
+                className="cx-team"
+                disabled={locked || teamPending}
+                onClick={requestTeam}
+              >
+                {teamPending
+                  ? <StateDot state="ongoing" />
+                  : teamMode.enabled
+                    ? <TeamGlyph filled />
+                    : <IconUsersOutlineRegular size={18} />}
+              </button>
+            </Tooltip>
+          )}
           {face === 'effort' && <>
             {state.error !== null && lastActionRef.current === 'load'
               && failureStrip('load', t('error.action', { message: state.error }))}
@@ -748,9 +848,8 @@ export function CodexModelSelect({
             )}
           </>}
 
-        </div>,
-        document.body,
-      )}
+        </div>
+      </Portal>}
       {toast !== null && (
         <Toast
           key={toast.seq}
@@ -760,6 +859,25 @@ export function CodexModelSelect({
           onDone={() => { setToast(null) }}
         />
       )}
-    </div>
+      </div>
+      <Modal
+        open={confirmDisable && teamMode?.enabled === true}
+        onClose={cancelTeamDisable}
+        title={t('team.confirmTitle')}
+        description={t('team.confirmBody')}
+        tone="warning"
+        closeLabel={t('team.confirmClose')}
+        footer={(
+          <>
+            <Button variant="outline" data-modal-autofocus="" onClick={cancelTeamDisable}>
+              {t('team.confirmKeep')}
+            </Button>
+            <Button variant="primary" onClick={confirmTeamDisable}>
+              {t('team.confirmDisable')}
+            </Button>
+          </>
+        )}
+      />
+    </>
   )
 }

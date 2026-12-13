@@ -6,7 +6,7 @@
  * an installed dependency, so the consumed surface is declared here the same
  * way src/ports.ts declares the consumed services.
  */
-declare module '@deepseek-ai/dsh-client-ui-primitives' {
+declare module '@deepseek-ai/dsh-client-ui-primitives/client' {
   import type { ReactNode } from 'react'
 
   /** Shared geometry props of the icon set. */
@@ -20,6 +20,7 @@ declare module '@deepseek-ai/dsh-client-ui-primitives' {
   export function IconChevronRightOutlineRegular(props: PrimitiveIconProps): ReactNode
   export function IconDataOutlineRegular(props: PrimitiveIconProps): ReactNode
   export function IconRefreshOutlineRegular(props: PrimitiveIconProps): ReactNode
+  export function IconUsersOutlineRegular(props: PrimitiveIconProps): ReactNode
   export function IconWarningOutlineRegular(props: PrimitiveIconProps): ReactNode
 
   /** Indicators and transient surfaces the seat reports through. */
@@ -53,4 +54,31 @@ declare module '@deepseek-ai/dsh-client-ui-primitives' {
     openOnClick?: boolean
     children: ReactNode
   }): ReactNode
+
+  /** The shared control atoms the confirmation dialog footer uses. */
+  export interface PrimitiveButtonProps {
+    variant?: 'primary' | 'ghost' | 'outline' | 'toolbar'
+    size?: 'md' | 'sm'
+    className?: string
+    children?: ReactNode
+    disabled?: boolean
+    onClick?: () => void
+    'data-modal-autofocus'?: string
+  }
+  export function Button(props: PrimitiveButtonProps): ReactNode
+
+  /** The shared modal the disable confirmation uses; it portals and traps focus itself. */
+  export interface PrimitiveModalProps {
+    open: boolean
+    onClose: () => void
+    title: string
+    closeLabel: string
+    description?: string
+    children?: ReactNode
+    footer?: ReactNode
+    tone?: 'warning'
+    className?: string
+    contentClassName?: string
+  }
+  export function Modal(props: PrimitiveModalProps): ReactNode
 }

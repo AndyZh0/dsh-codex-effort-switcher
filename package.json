@@ -1,6 +1,6 @@
 {
   "name": "dsh-codex-effort-switcher",
-  "version": "0.2.2",
+  "version": "0.3.2",
   "description": "Codex-style model and reasoning-effort selector for the DSH composer",
   "type": "module",
   "license": "MIT",
@@ -13,6 +13,9 @@
     "url": "https://github.com/AndyZh0/dsh-codex-effort-switcher/issues"
   },
   "keywords": ["dsh","dsh-plugin","deepseek-harness","codex","reasoning-effort","model-picker","composer"],
+  "engines": {
+    "dsh": "^0.3.0-rc.1"
+  },
   "exports": {
     ".": "./lib/index.js",
     "./client": "./lib/client.js",
@@ -29,7 +32,8 @@
       "patch": "./cordis.patch.yml"
     },
     "client": {
-      "platform": "web"
+      "platform": "web",
+      "inject": ["@deepseek-ai/dsh-client-ui-conversation", "@deepseek-ai/dsh-client-ui-model-selection"]
     }
   },
   "scripts": {
@@ -39,13 +43,13 @@
     "prepack": "npm run build"
   },
   "devDependencies": {
-    "@types/react": "18.3.31",
-    "@types/react-dom": "^18.3.0",
+    "@types/react": "~19.3",
+    "@types/react-dom": "~19.3",
     "esbuild": "0.25.12",
     "jsdom": "26.1.0",
     "playwright": "^1.58.2",
-    "react": "18.3.1",
-    "react-dom": "18.3.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "typescript": "6.0.3"
   }
 }

@@ -81,3 +81,13 @@ test('the published payload leaves the design references behind', () => {
   assert.equal(manifest.dsh.client.platform, 'web')
   assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml')
 })
+
+test('the team switch mirrors the reset control with the solid on-state', () => {
+  assert.match(sheet, /\.dsh-codex-model \.cx-team \{[\s\S]*?width: 28px; height: 28px;/)
+  assert.match(sheet, /\.dsh-codex-model \.cx-team \{[\s\S]*?left: 10px; top: 10px;/)
+  assert.match(sheet, /\.dsh-codex-model \.cx-reset \{[\s\S]*?right: 0; top: 0;/)
+  assert.match(sheet, /\.dsh-codex-model \.cx-team\[aria-checked='true'\] \{[\s\S]*?color: var\(--dsw-alias-state-business-primary\);/)
+  assert.match(sheet, /\.dsh-codex-model \.cx-team svg \{ display: block; \}/)
+  // The centered seat leaves room for the switch and the reset control.
+  assert.match(sheet, /\.dsh-codex-model \.cx-seat \{[\s\S]*?max-width: calc\(100% - 72px\);/)
+})

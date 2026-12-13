@@ -15,7 +15,9 @@ import { IDLE_DIRECTORY, CodexModelSelect } from './seat.tsx'
 import { createSeatTierRegistry } from './tiers.ts'
 import { en, zh } from './locales.ts'
 import { css } from './styles.ts'
-import type { ClientContext, ModelDirectories, ModelSelection, SeatFace } from './ports.ts'
+import type {
+  ClientContext, ModelDirectories, ModelSelection, RemoteResult, Remotes, SeatFace,
+} from './ports.ts'
 
 /** Module-table id, style-tag owner, and cordis row id of this plugin. */
 const PLUGIN_ID = 'dsh-codex-effort-switcher'
@@ -56,6 +58,18 @@ export function apply(ctx: ClientContext): void {
     return () => { style.remove() }
   }, 'codex-effort-switcher: styles')
 
+  // Team mode rides one optional Remote namespace. Keeping it out of the static
+  // `inject` list means a composition without the agent-team plugin still
+  // mounts the seat; the switch simply never appears.
+  const teamRemote: {
+    setEnabled?: (sessionId: string, enabled: boolean) => Promise<RemoteResult<void>>
+  } = {}
+  ctx.inject(['remote', 'remote.agentTeams'], (remoteScope: ClientContext) => {
+    const remote = remoteScope.get('remote') as Remotes
+    teamRemote.setEnabled = (sessionId, enabled) => remote.agentTeams.setEnabled(sessionId, enabled)
+    remoteScope.effect(() => () => { teamRemote.setEnabled = undefined }, 'codex-effort-switcher: team remote')
+  })
+
   ctx.inject(['modelDirectories'], (scope: ClientContext) => {
     const service = scope.get('modelDirectories')
     /* v8 ignore next -- the nested inject only runs once that service exists. */
@@ -67,7 +81,10 @@ export function apply(ctx: ClientContext): void {
       priority: -1,
       locale: NS,
       inject: (sessionId: string): SeatFace => {
-        const available = scope.sessions.subagentAddress(sessionId) === undefined
+        const address = scope.sessions.subagentAddress(sessionId)
+        // 0.3.0 allows model selection for continuable subagents; one-shot
+        // children keep the seat hidden.
+        const available = address === undefined || address.mode === 'continuable'
         const directory = available ? directories.directoryFor(sessionId) : undefined
         return {
           available,
@@ -81,6 +98,9 @@ export function apply(ctx: ClientContext): void {
           select: (selection: ModelSelection) => directory === undefined
             ? Promise.resolve(undefined)
             : directory.select(selection),
+          setTeamEnabled: (enabled: boolean) => teamRemote.setEnabled === undefined
+            ? Promise.resolve(undefined)
+            : teamRemote.setEnabled(sessionId, enabled),
         }
       },
     }, CodexModelSelect))

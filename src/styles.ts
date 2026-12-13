@@ -72,7 +72,7 @@ export const css = `
 .dsh-codex-model .cx-seat-row { position: relative; display: flex; justify-content: center; }
 .dsh-codex-model .cx-seat {
   display: flex; flex-direction: column; align-items: center;
-  min-width: 0; max-width: calc(100% - 40px); padding: 2px 8px 3px;
+  min-width: 0; max-width: calc(100% - 72px); padding: 2px 8px 3px;
   border: none; border-radius: var(--dsw-radius-sm);
   background: transparent; cursor: pointer;
 }
@@ -91,6 +91,8 @@ export const css = `
   color: var(--dsw-alias-label-tertiary); font-size: 13px; line-height: 18px; font-weight: 400;
 }
 .dsh-codex-model .cx-reset {
+  /* Both header controls sit on the content edge: the reset on the right and
+     the Agent Teams switch on its mirror, the left. */
   position: absolute; right: 0; top: 0;
   display: inline-flex; align-items: center; justify-content: center;
   width: 28px; height: 28px; padding: 0; border: none;
@@ -99,6 +101,25 @@ export const css = `
 }
 .dsh-codex-model .cx-reset:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
 .dsh-codex-model .cx-reset:disabled { color: var(--dsw-alias-label-dimmed); cursor: default; }
+
+/* Agent Teams switch: the reset control's mirror on the header row. It uses the
+   DSH users icon and the shared selected-button surface, so the state reads as
+   a host toggle rather than a custom glyph. */
+.dsh-codex-model .cx-team {
+  position: absolute; left: 10px; top: 10px; z-index: 4;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; padding: 0; border: none;
+  border-radius: 50%; corner-shape: round; background: transparent;
+  color: var(--dsw-alias-label-secondary); cursor: pointer;
+}
+.dsh-codex-model .cx-team:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.dsh-codex-model .cx-team:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 0;
+}
+.dsh-codex-model .cx-team[aria-checked='true'] { color: var(--dsw-alias-state-business-primary); }
+.dsh-codex-model .cx-team:disabled { color: var(--dsw-alias-label-dimmed); cursor: default; }
+.dsh-codex-model .cx-team svg { display: block; }
 
 /* Effort slider: a flat channel carrying a pill whose leading edge follows the
    knob, with one full-height cell per level for the dot and its hit area. The
@@ -228,6 +249,10 @@ export const css = `
 }
 
 .dsh-codex-model .cx-title { padding: 2px 8px 6px; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
+/* The model face's title shares its header row with the Agent Teams switch. */
+.dsh-codex-model.cx-card[data-team] .cx-title {
+  display: flex; align-items: center; min-height: 28px; padding-left: 36px;
+}
 .dsh-codex-model .cx-list { display: flex; flex-direction: column; gap: 1px; min-height: 0; overflow-y: auto; }
 .dsh-codex-model .cx-group { padding: 8px 8px 4px; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
 .dsh-codex-model .cx-option {
@@ -243,6 +268,13 @@ export const css = `
 .dsh-codex-model .cx-check { display: grid; place-items: center; flex: 0 0 14px; color: var(--dsw-alias-label-primary); }
 .dsh-codex-model .cx-check svg { width: 14px; height: 14px; }
 .dsh-codex-model .cx-empty { padding: 6px 8px 2px; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
+
+
+.dsh-codex-model .cx-confirm-keep:focus-visible,
+.dsh-codex-model .cx-confirm-off:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
+}
 
 /* Transitions stop when the client asks for reduced motion; the spark drift is
    deliberately exempt, so the highest tier always reads as alive. */
